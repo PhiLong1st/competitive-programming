@@ -72,13 +72,14 @@ int ida(int r, int c, int cost, int h, int preK) {
     return cost;
   }
 
-  int f = cost + 2 * h / 3;
+  int f = cost + h;
   if (f > limitCost) return f;
 
   int nxtLimit = INF;
 
   for (int k = 0; k < 4; ++k) {
-    if (k + preK == 3) continue;
+    bool isOppsiteDir = k + preK == 3;
+    if (isOppsiteDir) continue;
 
     int nR = r + dr[k];
     int nC = c + dc[k];
