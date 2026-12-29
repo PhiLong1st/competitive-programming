@@ -57,29 +57,34 @@ void solve() {
     }
   }
 
-  auto getBestCol = [&](int execptCol) -> int {
-    for (int c = 1; c <= w; ++c) {
-      if ((int)grid[c].size() >= h || c == execptCol) continue;
-      if ((int)grid[c].size() == 0) return c;
-    }
+  auto getMinOfCol = [&](int col) -> int {
+    int minVal = n + 1;
+    for (int x : grid[col]) minVal = min(minVal, x);
+    return minVal;
+  };
 
-    int maxx = -1;
-    vector<int> cols;
+  auto getBestCol = [&](int fromCol) -> int {
+    int bestCol = -1;
+    int valTop = grid[fromCol].back();
 
-    for (int c = 1; c <= w; ++c) {
-      if ((int)grid[c].size() >= h || c == execptCol) continue;
+    for (int col = 1; col <= w; ++col) {
+      if (col == fromCol || (int)grid[col].size() >= h) continue;
 
-      if (maxx < h - (int)grid[c].size()) {
-        maxx = h - (int)grid[c].size();
-        cols.clear();
-        cols.push_back(c);
-      } else if (maxx == h - (int)grid[c].size()) {
-        cols.push_back(c);
+      if (bestCol == -1) {
+        bestCol = col;
+        continue;
       }
+
+      int minCol = getMinOfCol(col);
+      int bestMin = getMinOfCol(bestCol);
+
+      bool isOk = bestMin < valTop ? minCol > bestMin
+                                   : (valTop < minCol && minCol < bestMin);
+
+      if (isOk) bestCol = col;
     }
 
-    if (cols.empty()) return -1;
-    return cols[rand() % (int)cols.size()];
+    return bestCol;
   };
 
   auto printBestRes = [&](vector<vector<pair<int, int>>>& res) -> void {
@@ -218,6 +223,7 @@ const int START_WIDTH = 30;
 const double TIME_LIMIT = 0.9;
 
 int zobrist[MAX_N][MAX_SIZE];
+int mul;
 
 struct State {
   int val[MAX_SIZE][MAX_SIZE], minOfCol[MAX_SIZE][MAX_SIZE];
@@ -233,7 +239,7 @@ struct State {
     int k = 0;
     for (int c = 1; c <= w; ++c) {
       int x = colHash[c];
-      x = (x ^ (x >> 31)) * 0x9E3779B97F4A7C15ULL;
+      x = (x ^ (x >> 31)) * mul;
       k += x ^ (x >> 29);
     }
     return k;
@@ -295,6 +301,8 @@ void prepare() {
   mt19937_64 rng(307);
   for (auto& row : zobrist)
     for (auto& x : row) x = rng();
+
+  mul = rng() | 1;
 }
 
 void solve() {
@@ -332,8 +340,8 @@ void solve() {
     return bestCol;
   };
 
-  auto greedy = [&](State state, vector<pii>* path) -> int {
-    int cnt = 0;
+  auto tryGreedy = [&](State state, vector<pii>* path) -> int {
+    int greedyRes = 0;
 
     while (state.cur <= n) {
       int fromCol = state.colIdx[state.cur];
@@ -341,16 +349,18 @@ void solve() {
 
       if (path) (*path).push_back({state.getTopCol(fromCol), toCol});
       state.moveToCol(fromCol, toCol);
-      ++cnt;
+      ++greedyRes;
     }
 
-    return cnt;
+    return greedyRes;
   };
 
   auto getScore = [&](State& s, int greedyCnt) -> double {
     double score = s.badCnt + 0.3 * (greedyCnt - s.badCnt);
+
     for (int c = 1; c <= w; ++c)
       score += (double)(n + 1 - s.getMinOfCol(c)) / (n + 2 - s.cur);
+
     return score;
   };
 
@@ -369,10 +379,12 @@ void solve() {
 
     auto updateBestRes = [&](State& s, int parent, pii mv) -> void {
       bestRes = {mv};
+
       for (int i = parent; pool[i].par != -1; i = pool[i].par)
         bestRes.push_back(pool[i].step);
+
       reverse(bestRes.begin(), bestRes.end());
-      greedy(s, &bestRes);
+      tryGreedy(s, &bestRes);
     };
 
     for (int g = 1; !beam.empty(); ++g) {
@@ -380,30 +392,35 @@ void solve() {
       seen.clear();
 
       for (int i = 0; i < (int)beam.size(); ++i) {
-        State& s = beam[i];
+        State& beamState = beam[i];
         if (i % 16 == 0 && elapsed() > TIME_LIMIT) return false;
 
         for (int from = 1; from <= w; ++from) {
-          if (s.colSz[from] == 0 || from == s.last) continue;
+          if (beamState.colSz[from] == 0 || from == beamState.last) continue;
+
           bool usedEmpty = false;
 
           for (int to = 1; to <= w; ++to) {
-            if (!canMove(s, from, to)) continue;
-            if (s.colSz[to] == 0) {
+            if (!canMove(beamState, from, to)) continue;
+            if (beamState.colSz[to] == 0) {
               if (usedEmpty) continue;
               usedEmpty = true;
             }
 
-            State nextState = s;
+            State nextState = beamState;
             nextState.moveToCol(from, to);
+
             if (g + nextState.badCnt >= (int)bestRes.size()) continue;
+
             if (!seen.insert(nextState.getKey()).second) continue;
 
-            int greedyCnt = greedy(nextState, nullptr);
-            if (g + greedyCnt < (int)bestRes.size())
-              updateBestRes(nextState, s.id, {s.getTopCol(from), to});
+            int greedyRes = tryGreedy(nextState, nullptr);
 
-            cands.push_back({getScore(nextState, greedyCnt), i, from, to});
+            if (g + greedyRes < (int)bestRes.size())
+              updateBestRes(nextState, beamState.id,
+                            {beamState.getTopCol(from), to});
+
+            cands.push_back({getScore(nextState, greedyRes), i, from, to});
           }
         }
       }
@@ -415,13 +432,17 @@ void solve() {
       }
 
       nextBeam.clear();
+
       for (auto& cand : cands) {
         State s = beam[cand.idx];
         pool.push_back({s.id, {s.getTopCol(cand.from), cand.to}});
+
         s.moveToCol(cand.from, cand.to);
         s.id = (int)pool.size() - 1;
+
         nextBeam.push_back(s);
       }
+
       swap(beam, nextBeam);
     }
 
@@ -430,8 +451,8 @@ void solve() {
 
   State startState;
 
-  startState.cur = 1;
   memset(&startState, 0, sizeof(startState));
+  startState.cur = 1;
 
   for (int c = 1; c <= w; ++c) {
     startState.minOfCol[c][0] = n + 1;
@@ -439,7 +460,7 @@ void solve() {
   }
 
   startState.normalize();
-  greedy(startState, &bestRes);
+  tryGreedy(startState, &bestRes);
 
   int width = START_WIDTH;
   while ((int)bestRes.size() > startState.badCnt) {
